@@ -1,0 +1,2291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+  <title>3D Factory</title>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/"
+    }
+  }
+  </script>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      width: 100vw;
+      height: 100vh;
+      background: #000;
+      overflow: hidden;
+      position: relative;
+    }
+    #game-container {
+      width: 780px;
+      height: 360px;
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: #000;
+      overflow: visible;
+      background-image: var(--game-bg-image, none);
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+    }
+    #game-canvas {
+      position: relative;
+      background: #000;
+      width: 600px;
+      height: 300px;
+      display: block;
+      margin: 30px auto;
+      z-index: 2;
+    }
+    .control-button {
+      position: absolute;
+      background: #ff0000;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      font-weight: bold;
+      color: white;
+      user-select: none;
+      touch-action: manipulation;
+      z-index: 3;
+    }
+    #round-overlay {
+      position: absolute;
+      color: red;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.3s;
+      z-index: 10;
+      text-align: center;
+      width: 100%;
+      left: 0;
+      top: 50%;
+      transform: translateY(-50%);
+    }
+    #app-version {
+      position: absolute;
+      bottom: 10px;
+      right: 10px;
+      color: #000000;
+      font-family: Arial, sans-serif;
+      font-size: 12px;
+      font-weight: normal;
+      z-index: 5;
+      user-select: none;
+      pointer-events: none;
+      background: rgba(255, 255, 255, 0.7);
+      padding: 2px 6px;
+      border-radius: 3px;
+    }
+    #delivery-counter {
+      z-index: 3;
+    }
+  </style>
+</head>
+<body>
+  <div id="game-container">
+    <canvas id="game-canvas"></canvas>
+    <div id="round-overlay"></div>
+    <div id="app-version">v1.0.0</div>
+  </div>
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.1/build/three.module.js';
+    import { GLTFLoader } from 'https://cdn.jsdelivr.net/npm/three@0.160.1/examples/jsm/loaders/GLTFLoader.js';
+
+    const CONFIG = {
+      app: {
+        version: "1.0.3",
+        backgroundImage: "game-background.svg",
+        textures: {
+          floor: "floor-texture.png",
+          ceiling: "ceiling-texture.svg",
+          backWall: "back-wall-texture.svg",
+          leftWall: "left-wall-texture.svg",
+          rightWall: "right-wall-texture.svg"
+        },
+        robotModel: "SR.glb"
+      },
+      gameArea: { width: 780, height: 360 },
+      canvas: { width: 600, height: 300 },
+      grid: {
+        cellSize: 2,
+        rows: 8,
+        cols: 10
+      },
+      manualControl: {
+        enabled: 0,
+        selectColor: 0x00ffff,
+        targetColor: 0xffff00
+      },
+      routeVisualization: {
+        enabled: 0,
+        color: 0xff0000
+      },
+      fonts: {
+        overlay: {
+          family: 'Arial, sans-serif',
+          size: 28,
+          weight: 'bold'
+        },
+        roundInfo: {
+          family: 'Arial, sans-serif',
+          size: 18,
+          weight: 'normal'
+        },
+        stats: {
+          family: 'Arial, sans-serif',
+          size: 18,
+          weight: 'normal'
+        },
+        finalStats: {
+          family: 'Arial, sans-serif',
+          size: 16,
+          weight: 'bold'
+        }
+      },
+      ui: {
+        roundTextPrefix: "РАУНД ",
+        gameOverText: "КОНЕЦ ИГРЫ",
+        stats: {
+          roundStatsHeader: "Статистика раунда",
+          deliveredLabel: "Отправлений:",
+          efficiencyLabel: "Эффективность:"
+        },
+        roundInfo: {
+          boxCountPrefix: "Отправлений:",
+          lineSpeedPrefix: "Скорость линии:"
+        },
+        finalStats: {
+          title: "СТАТИСТИКА ИГРЫ",
+          totalDeliveredLabel: "Отправлений:",
+          rankLabel: "Звание:"
+        },
+        buttons: {
+          left: [
+            { label: "L1", width: 60, height: 40, offsetFromTop: 40 },
+            { label: "L2", width: 60, height: 40, offsetFromTop: 100 }
+          ],
+          right: [
+            { label: "R3", width: 60, height: 40, offsetFromTop: 40 },
+            { label: "R4", width: 60, height: 40, offsetFromTop: 100 }
+          ]
+        }
+      },
+      rankings: [
+        { name: "Погонщик роботов", min: 0, max: 0 },
+        { name: "Оператор отправлений", min: 1, max: 15 },
+        { name: "Контролер транспортных потоков", min: 16, max: 30 },
+        { name: "Хранитель алгоритмов движения", min: 31, max: 50 },
+        { name: "Куратор цифрового роя", min: 51, max: 70 },
+        { name: "Командир флота роботов", min: 71, max: 99 },
+        { name: "Директор склада", min: 100, max: 100 }
+      ],
+      robots: {
+        moveDuration: 0.2,
+        rotateDuration: 0.3,
+        C30: {
+          width: 1.5,
+          depth: 1.5,
+          height: 1.8,
+          color: 0xff0000
+        },
+        robotCount: 2,
+        initialPositions: [
+          { col: 0, row: 7, dir: 1 },
+          { col: 9, row: 7, dir: 3 }
+        ],
+        waitingStations: [
+          { col: 4, row: 7, dir: 0 },
+          { col: 5, row: 7, dir: 0 }
+        ]
+      },
+      zones: {
+        unloadCells: [
+          { col: 1, row: 2, dir: 3 },
+          { col: 1, row: 6, dir: 3 },
+          { col: 8, row: 2, dir: 1 },
+          { col: 8, row: 6, dir: 1 }
+        ],
+        reservedUnloadCells: [
+          { col: 1, row: 1, dir: 2 },
+          { col: 1, row: 3, dir: 0 },
+          { col: 1, row: 5, dir: 2 },
+          { col: 1, row: 7, dir: 0 },
+          { col: 8, row: 1, dir: 2 },
+          { col: 8, row: 3, dir: 0 },
+          { col: 8, row: 5, dir: 2 },
+          { col: 8, row: 7, dir: 0 }
+        ],
+        errorCells: [
+          { col: 0, row: 3, dir: 1 },
+          { col: 0, row: 7, dir: 1 },
+          { col: 9, row: 3, dir: 1 },
+          { col: 9, row: 7, dir: 1 }
+        ]
+      },
+      dropZones: {
+        zones: [
+          { col: 0, row: 2, color: 0x00ff00, dir: 1, speed: 2.5 },
+          { col: 0, row: 6, color: 0x00ff00, dir: 1, speed: 2.5 },
+          { col: 9, row: 2, color: 0x00ff00, dir: 3, speed: 2.5 },
+          { col: 9, row: 6, color: 0x00ff00, dir: 3, speed: 2.5 }
+        ],
+        dimensions: {
+          width: 1.5,
+          depth: 1.5,
+          height: 1.8
+        }
+      },
+      conveyor: {
+        startCol: 5,
+        row: 0,
+        length: 5,
+        dimensions: {
+          width: 2.0,
+          depth: 2.0,
+          height: 1.8
+        },
+        color: 0xffaa00,
+        pickupCell: { col: 4, row: 0, dir: 1 },
+        logicalPickupCell: { col: 4, row: 1, dir: 0 },
+        reservedPickupCells: [
+          { col: 3, row: 0, dir: 1 }
+        ]
+      },
+      rounds: [
+        { boxCount: 5, spawnInterval: 5000, moveDuration: 8.0, lineSpeedText: "2.5 м/с" },
+        { boxCount: 5, spawnInterval: 5000, moveDuration: 8.0, lineSpeedText: "3.0 м/с" },
+        { boxCount: 5, spawnInterval: 5000, moveDuration: 8.0, lineSpeedText: "3.5 м/с" },
+        { boxCount: 5, spawnInterval: 5000, moveDuration: 8.0, lineSpeedText: "4.0 м/с" }
+      ],
+      warehouse: {
+        width: 20,
+        height: 10,
+        depth: 16
+      },
+      camera: {
+        fov: 60,
+        position: { x: 0, y: 0, z: 16.7 },
+        lookAt: { x: 0, y: 0, z: 0 }
+      }
+    };
+
+    function setGameBackground() {
+      const container = document.getElementById('game-container');
+      if (!container) return;
+      if (CONFIG.app.backgroundImage) {
+        const img = new Image();
+        img.onload = function() {
+          container.style.setProperty('--game-bg-image', `url("${CONFIG.app.backgroundImage}")`);
+        };
+        img.onerror = function() {
+          container.style.background = '#000'; // Исправлено на черный цвет
+        };
+        img.src = CONFIG.app.backgroundImage;
+      }
+    }
+
+    function loadTexture(imagePath, fallbackColor) {
+      return new Promise((resolve) => {
+        const textureLoader = new THREE.TextureLoader();
+        const img = new Image();
+        img.onload = function() {
+          textureLoader.load(imagePath, (texture) => {
+            texture.wrapS = THREE.RepeatWrapping;
+            texture.wrapT = THREE.RepeatWrapping;
+            texture.repeat.set(1, 1);
+            resolve(texture);
+          });
+        };
+        img.onerror = function() {
+          resolve(null);
+        };
+        img.src = imagePath;
+      });
+    }
+
+    async function applyTexturesToSurfaces() {
+      const textures = CONFIG.app.textures;
+      const [floorTexture, ceilingTexture, backWallTexture, leftWallTexture, rightWallTexture] = await Promise.all([
+        loadTexture(textures.floor, 0xdddddd),
+        loadTexture(textures.ceiling, 0x88ccff),
+        loadTexture(textures.backWall, 0x553333),
+        loadTexture(textures.leftWall, 0x335533),
+        loadTexture(textures.rightWall, 0x333355)
+      ]);
+      applyTextureToSurface(floor, floorTexture, 0xdddddd);
+      applyTextureToSurface(ceiling, ceilingTexture, 0x88ccff);
+      applyTextureToSurface(backWall, backWallTexture, 0x553333);
+      applyTextureToSurface(leftWall, leftWallTexture, 0x335533);
+      applyTextureToSurface(rightWall, rightWallTexture, 0x333355);
+    }
+
+    function applyTextureToSurface(surface, texture, fallbackColor) {
+      if (texture) {
+        surface.material = new THREE.MeshBasicMaterial({
+          map: texture,
+          side: surface.material.side
+        });
+      } else {
+        surface.material = new THREE.MeshBasicMaterial({
+          color: fallbackColor,
+          side: surface.material.side
+        });
+      }
+    }
+
+    setGameBackground();
+
+    const CONVEYOR_CELLS = new Set();
+    for (let c = CONFIG.conveyor.startCol; c < CONFIG.conveyor.startCol + CONFIG.conveyor.length; c++) {
+      CONVEYOR_CELLS.add(`${c},${CONFIG.conveyor.row}`);
+    }
+    const PICKUP_CELL_KEY = `${CONFIG.conveyor.pickupCell.col},${CONFIG.conveyor.pickupCell.row}`;
+
+    let currentRoundIndex = 0;
+    let spawnedBoxCount = 0;
+    let roundActive = false;
+    let boxSpawnIntervalId = null;
+    const activeBoxes = [];
+    let _boxesFinalized = false;
+    let roundDelivered = 0;
+    let roundErrors = 0;
+    let successfulDeliveries = 0;
+    let totalDelivered = 0;
+    let totalBoxes = 0;
+    let roundStarted = false;
+    let keyboardControlEnabled = false;
+
+    function currentRound() {
+      return CONFIG.rounds[currentRoundIndex];
+    }
+
+    const halfWidth = CONFIG.warehouse.width / 2;
+    const halfDepth = CONFIG.warehouse.depth / 2;
+    const cellWidth = CONFIG.warehouse.width / CONFIG.grid.cols;
+    const cellDepth = CONFIG.warehouse.depth / CONFIG.grid.rows;
+    const floorY = -CONFIG.warehouse.height / 2;
+    const conveyorTotalWidth = CONFIG.conveyor.length * CONFIG.conveyor.dimensions.width;
+    const CONVEYOR_START_X = -halfWidth + (CONFIG.conveyor.startCol) * cellWidth;
+    const CONVEYOR_END_X = -halfWidth + (CONFIG.conveyor.startCol + CONFIG.conveyor.length) * cellWidth;
+
+    const staticBlockedCells = new Set();
+    CONFIG.dropZones.zones.forEach(zone => {
+      staticBlockedCells.add(`${zone.col},${zone.row}`);
+    });
+    for (let c = CONFIG.conveyor.startCol; c < CONFIG.conveyor.startCol + CONFIG.conveyor.length; c++) {
+      staticBlockedCells.add(`${c},${CONFIG.conveyor.row}`);
+    }
+
+    function gridToWorld(col, row) {
+      return {
+        x: -halfWidth + (col + 0.5) * cellWidth,
+        z: -halfDepth + (row + 0.5) * cellDepth,
+        y: floorY + CONFIG.robots.C30.height / 2
+      };
+    }
+
+    function worldToGrid(worldX, worldZ) {
+      const col = Math.floor((worldX + halfWidth) / cellWidth);
+      const row = Math.floor((worldZ + halfDepth) / cellDepth);
+      return {
+        col: Math.max(0, Math.min(CONFIG.grid.cols - 1, col)),
+        row: Math.max(0, Math.min(CONFIG.grid.rows - 1, row))
+      };
+    }
+
+    function isValidCell(col, row) {
+      return col >= 0 && col < CONFIG.grid.cols && row >= 0 && row < CONFIG.grid.rows;
+    }
+
+    function gridAlignedPath(start, goal) {
+      const path = [];
+      let col = start.col;
+      let row = start.row;
+      const dCol = Math.sign(goal.col - start.col);
+      const colSteps = Math.abs(goal.col - start.col);
+      for (let i = 0; i < colSteps; i++) {
+        col += dCol;
+        if (isValidCell(col, row)) {
+          path.push({ col, row });
+        } else {
+          break;
+        }
+      }
+      const dRow = Math.sign(goal.row - start.row);
+      const rowSteps = Math.abs(goal.row - start.row);
+      for (let i = 0; i < rowSteps; i++) {
+        row += dRow;
+        if (isValidCell(col, row)) {
+          path.push({ col, row });
+        } else {
+          break;
+        }
+      }
+      return path;
+    }
+
+    function findFirstObstacleOnGridPath(start, goal, blockedSet) {
+      const path = gridAlignedPath(start, goal);
+      for (const cell of path) {
+        if (blockedSet.has(`${cell.col},${cell.row}`)) {
+          return cell;
+        }
+      }
+      return null;
+    }
+
+    class PathPlanner {
+      static plan(start, goal, blockedCellsSet) {
+        if (!isValidCell(goal.col, goal.row)) return null;
+        if (blockedCellsSet.has(`${goal.col},${goal.row}`)) return null;
+        const isGoalPickup = (`${goal.col},${goal.row}` === PICKUP_CELL_KEY);
+        const isStartPickup = (`${start.col},${start.row}` === PICKUP_CELL_KEY);
+        const isGoalWaitingStation = CONFIG.robots.waitingStations.some(ws =>
+          ws.col === goal.col && ws.row === goal.row
+        );
+        const isStartWaitingStation = CONFIG.robots.waitingStations.some(ws =>
+          ws.col === start.col && ws.row === start.row
+        );
+        const queue = [{ col: start.col, row: start.row, dir: start.dir }];
+        const visited = new Set();
+        const cameFrom = new Map();
+        const key = (c, r) => `${c},${r}`;
+        visited.add(key(start.col, start.row));
+        cameFrom.set(key(start.col, start.row), null);
+        const directions = [
+          { dcol: 0, drow: -1 },
+          { dcol: 1, drow: 0 },
+          { dcol: 0, drow: 1 },
+          { dcol: -1, drow: 0 }
+        ];
+        while (queue.length > 0) {
+          const node = queue.shift();
+          if (node.col === goal.col && node.row === goal.row) {
+            const path = [];
+            let current = { col: node.col, row: node.row };
+            while (cameFrom.get(key(current.col, current.row)) !== null) {
+              path.unshift(current);
+              current = cameFrom.get(key(current.col, current.row));
+            }
+            return path;
+          }
+          for (const dir of directions) {
+            const ncol = node.col + dir.dcol;
+            const nrow = node.row + dir.drow;
+            const cellKey = `${ncol},${nrow}`;
+            if (CONVEYOR_CELLS.has(cellKey)) {
+              const isCurrentCellGoal = (ncol === goal.col && nrow === goal.row);
+              const isCurrentCellStart = (ncol === start.col && nrow === start.row);
+              if (!isCurrentCellGoal && !isCurrentCellStart) {
+                continue;
+              }
+            }
+            const isCellWaitingStation = CONFIG.robots.waitingStations.some(ws =>
+              ws.col === ncol && ws.row === nrow
+            );
+            if (isCellWaitingStation && !(ncol === goal.col && nrow === goal.row)) {
+              continue;
+            }
+            if (cellKey === PICKUP_CELL_KEY && !(ncol === goal.col && nrow === goal.row)) {
+              continue;
+            }
+            if (isValidCell(ncol, nrow) && !blockedCellsSet.has(cellKey)) {
+              const k = key(ncol, nrow);
+              if (!visited.has(k)) {
+                visited.add(k);
+                cameFrom.set(k, { col: node.col, row: node.row });
+                queue.push({ col: ncol, row: nrow, dir: node.dir });
+              }
+            }
+          }
+        }
+        return null;
+      }
+    }
+
+    const blockedCellsRuntime = new Map();
+    const onCellUnblockedListeners = [];
+
+    function blockCell(col, row, source = 'unknown') {
+      const key = `${col},${row}`;
+      const oldCount = blockedCellsRuntime.get(key) || 0;
+      blockedCellsRuntime.set(key, oldCount + 1);
+    }
+
+    function unblockCell(col, row, source = 'unknown') {
+      const key = `${col},${row}`;
+      const oldCount = blockedCellsRuntime.get(key);
+      if (oldCount === undefined) return;
+      const newCount = oldCount - 1;
+      if (newCount <= 0) {
+        blockedCellsRuntime.delete(key);
+        notifyCellUnblocked(col, row);
+      } else {
+        blockedCellsRuntime.set(key, newCount);
+      }
+    }
+
+    function notifyCellUnblocked(col, row) {
+      onCellUnblockedListeners.forEach(cb => cb(col, row));
+    }
+
+    let deliveryCounter = null;
+
+    function updateDeliveryCounter() {
+      if (deliveryCounter) {
+        deliveryCounter.textContent = String(successfulDeliveries).padStart(2, '0');
+      }
+    }
+
+    function logRemainingBoxes() {
+      const round = currentRound();
+      const remaining = round.boxCount - spawnedBoxCount + activeBoxes.length;
+    }
+
+    function resetRoundState() {
+      activeBoxes.forEach(box => {
+        scene.remove(box.group);
+      });
+      activeBoxes.length = 0;
+      blockedCellsRuntime.clear();
+      robots.forEach((robot, index) => {
+        const station = CONFIG.robots.waitingStations[index];
+        robot.state = 'readyToGame';
+        robot.col = station.col;
+        robot.row = station.row;
+        robot.dir = station.dir;
+        robot.carriedBox = null;
+        robot.currentTask = null;
+        robot.fullPath = [];
+        robot.currentSegment = 0;
+        robot.pendingTarget = null;
+        robot._isExpectingPickupCallback = false;
+        robot._isExpectingUnloadCallback = false;
+        robot._waitingForPickupTarget = null;
+        robot._waitingInFallback = false;
+        robot._waitingForPrimary = null;
+        robot._onArrivalSuccess = null;
+        robot._unloadCallback = null;
+        robot._clearAllVisuals();
+        robot.updatePosition();
+        blockCell(station.col, station.row, `robot_${robot.id}`);
+        robot.setState('idle');
+      });
+      roundDelivered = 0;
+      roundErrors = 0;
+      spawnedBoxCount = 0;
+      _boxesFinalized = false;
+      roundActive = false;
+    }
+
+    class Robot {
+      constructor(id, config, startPos, index) {
+        this.id = id;
+        this.index = index;
+        this.col = startPos.col;
+        this.row = startPos.row;
+        this.dir = startPos.dir ?? 0;
+        this.state = 'readyToGame';
+        this.group = new THREE.Group();
+        this.frontMaterial = null;
+        this.defaultFrontColor = config.color;
+        this.isSelected = false;
+        this.fullPath = [];
+        this.currentSegment = 0;
+        this.startTime = 0;
+        this.totalDuration = 0;
+        this.routeLine = null;
+        this.targetCellIndicator = null;
+        this._blockingIndicator = null;
+        this._obstacleHighlight = null;
+        this.pendingTarget = null;
+        this._blockedTarget = null;
+        this._finalTargetDir = undefined;
+        this.currentTask = null;
+        this._onArrivalSuccess = null;
+        this._waitingForPickupTarget = null;
+        this._waitingInFallback = false;
+        this._isExpectingPickupCallback = false;
+        this._isExpectingUnloadCallback = false;
+        this.carriedBox = null;
+        this._waitingForPrimary = null;
+        this._unloadCallback = null;
+        this._createFallbackMesh(config);
+        this._loadModel(CONFIG.app.robotModel, config);
+        this._blockCell(this.col, this.row);
+        this.setState('readyToGame');
+      }
+
+      _createFallbackMesh(config) {
+        const materials = [
+          new THREE.MeshBasicMaterial({ color: 0x444444 }),
+          new THREE.MeshBasicMaterial({ color: 0x444444 }),
+          new THREE.MeshBasicMaterial({ color: 0x444444 }),
+          new THREE.MeshBasicMaterial({ color: 0x444444 }),
+          new THREE.MeshBasicMaterial({ color: 0x444444 }),
+          new THREE.MeshBasicMaterial({ color: config.color })
+        ];
+        const robotBody = new THREE.Mesh(
+          new THREE.BoxGeometry(config.width, config.height, config.depth),
+          materials
+        );
+        const robotEdges = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(config.width, config.height, config.depth)),
+          new THREE.LineBasicMaterial({ color: 0x000000 })
+        );
+        this.group.add(robotBody);
+        this.group.add(robotEdges);
+        this.updatePosition();
+      }
+
+      _loadModel(modelPath, config) {
+        const loader = new GLTFLoader();
+        loader.load(
+          modelPath,
+          (gltf) => {
+            // Удаляем старую заглушку
+            while (this.group.children.length > 0) {
+              this.group.remove(this.group.children[0]);
+            }
+
+            // Создаем контейнер для модели
+            const modelContainer = new THREE.Group();
+            modelContainer.add(gltf.scene);
+
+            // 1. Центрируем модель внутри контейнера
+            const box = new THREE.Box3().setFromObject(modelContainer);
+            const center = box.getCenter(new THREE.Vector3());
+            const size = box.getSize(new THREE.Vector3());
+
+            // Смещаем модель к центру контейнера
+            gltf.scene.position.sub(center);
+
+            // 2. ПОВОРОТ МОДЕЛИ (если нужно) - добавьте здесь поворот
+            // gltf.scene.rotation.y = Math.PI; // Поворот на 180 градусов
+
+            // 3. Масштабируем контейнер под нужные размеры
+            const targetWidth = config.width;
+            const targetHeight = config.height;
+            const targetDepth = config.depth;
+
+            // Разный масштаб по осям для точного соответствия
+            const scaleX = targetWidth / size.x;
+            const scaleY = targetHeight / size.y;
+            const scaleZ = targetDepth / size.z;
+
+            modelContainer.scale.set(scaleX, scaleY, scaleZ);
+
+            // 4. Добавляем контейнер в группу робота
+            this.group.add(modelContainer);
+
+            // 5. Обновляем позицию робота
+            this.updatePosition();
+
+            // 6. Настраиваем материалы
+            this._setupModelMaterials(config.color);
+
+            // Отладочная информация
+            console.log('Модель робота загружена:', {
+              исходныйРазмер: { x: size.x, y: size.y, z: size.z },
+              целевойРазмер: { width: targetWidth, height: targetHeight, depth: targetDepth },
+              масштаб: { x: scaleX, y: scaleY, z: scaleZ },
+              позицияРобота: this.group.position
+            });
+          },
+          undefined,
+          (error) => {
+            console.warn(`Модель ${modelPath} не загружена, используется заглушка.`, error);
+          }
+        );
+      }
+
+      _setupModelMaterials(defaultColor) {
+        this.group.traverse((child) => {
+          if (child.isMesh) {
+            child.userData.originalMaterial = child.material.clone();
+            const highlightMaterial = new THREE.MeshBasicMaterial({
+              color: CONFIG.manualControl.selectColor,
+              transparent: true,
+              opacity: 0.7
+            });
+            child.userData.highlightMaterial = highlightMaterial;
+            if (child.name.includes('front') || child.name.includes('Front') || child.name === 'FRONT') {
+              this.frontMaterial = child.material;
+            }
+          }
+        });
+      }
+
+      updatePosition() {
+        const pos = gridToWorld(this.col, this.row);
+        this.group.position.set(pos.x, pos.y, pos.z);
+        this.group.rotation.y = -(Math.PI / 2) * this.dir;
+      }
+
+      setState(newState) {
+        if (this.state === newState) return;
+        const oldState = this.state;
+        this.state = newState;
+        if (newState === 'idle') {
+          const station = CONFIG.robots.waitingStations[this.index];
+          const isOnOwnStation = station && this.col === station.col && this.row === station.row;
+          const key = `${this.col},${this.row}`;
+          if (isOnOwnStation && blockedCellsRuntime.has(key)) {
+            this._unblockCell(this.col, this.row);
+          }
+        }
+        if (newState !== 'blockedWaiting') {
+          this._blockedTarget = null;
+        }
+      }
+
+      select() {
+        this.isSelected = true;
+        this._applyHighlight();
+      }
+
+      deselect() {
+        this.isSelected = false;
+        this._removeHighlight();
+        this._clearAllVisuals();
+      }
+
+      _applyHighlight() {
+        this.group.traverse((child) => {
+          if (child.isMesh && child.userData.highlightMaterial) {
+            child.material = child.userData.highlightMaterial;
+          }
+        });
+      }
+
+      _removeHighlight() {
+        this.group.traverse((child) => {
+          if (child.isMesh && child.userData.originalMaterial) {
+            child.material = child.userData.originalMaterial;
+          }
+        });
+      }
+
+      _clearAllVisuals() {
+        this._clearRoute();
+        this._clearBlockingCell();
+        this._clearObstacleHighlight();
+      }
+
+      _clearRoute() {
+        if (this.routeLine) scene.remove(this.routeLine);
+        if (this.targetCellIndicator) scene.remove(this.targetCellIndicator);
+        this.routeLine = null;
+        this.targetCellIndicator = null;
+      }
+
+      _clearBlockingCell() {
+        if (this._blockingIndicator) scene.remove(this._blockingIndicator);
+        this._blockingIndicator = null;
+      }
+
+      _clearObstacleHighlight() {
+        if (this._obstacleHighlight) {
+          scene.remove(this._obstacleHighlight);
+          this._obstacleHighlight = null;
+        }
+      }
+
+      _drawRoute(points, isBlocked = false) {
+        this._clearRoute();
+        if (!CONFIG.routeVisualization.enabled || points.length === 0) return;
+        const allPoints = [{ col: this.col, row: this.row }, ...points];
+        const positions = [];
+        for (const p of allPoints) {
+          const w = gridToWorld(p.col, p.row);
+          positions.push(w.x, floorY + 0.01, w.z);
+        }
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        const material = new THREE.LineBasicMaterial({
+          color: CONFIG.routeVisualization.color,
+          transparent: true,
+          opacity: isBlocked ? 0.3 : 1.0
+        });
+        this.routeLine = new THREE.Line(geometry, material);
+        this.routeLine.userData.isBlinking = isBlocked;
+        scene.add(this.routeLine);
+        const last = points[points.length - 1];
+        const targetPos = gridToWorld(last.col, last.row);
+        const indicatorGeo = new THREE.BoxGeometry(cellWidth * 0.95, 0.02, cellDepth * 0.95);
+        const indicatorMat = new THREE.MeshBasicMaterial({
+          color: CONFIG.routeVisualization.color,
+          transparent: true,
+          opacity: isBlocked ? 0.2 : 0.4
+        });
+        this.targetCellIndicator = new THREE.Mesh(indicatorGeo, indicatorMat);
+        this.targetCellIndicator.position.set(targetPos.x, floorY + 0.01, targetPos.z);
+        this.targetCellIndicator.userData.isBlinking = isBlocked;
+        scene.add(this.targetCellIndicator);
+      }
+
+      _highlightObstacle(cell) {
+        this._clearObstacleHighlight();
+        if (!CONFIG.routeVisualization.enabled) return;
+        const pos = gridToWorld(cell.col, cell.row);
+        const geo = new THREE.BoxGeometry(cellWidth * 0.98, 0.05, cellDepth * 0.98);
+        const mat = new THREE.MeshBasicMaterial({
+          color: 0xff0000,
+          wireframe: true,
+          transparent: true,
+          opacity: 1.0
+        });
+        this._obstacleHighlight = new THREE.Mesh(geo, mat);
+        this._obstacleHighlight.position.set(pos.x, floorY + 0.025, pos.z);
+        scene.add(this._obstacleHighlight);
+      }
+
+      tryReplan() {
+        if (this.state !== 'blockedWaiting' || !this._blockedTarget) return false;
+        const start = { col: this.col, row: this.row, dir: this.dir };
+        const goal = this._blockedTarget;
+        const dynamicBlocks = new Set(staticBlockedCells);
+        for (const key of blockedCellsRuntime.keys()) {
+          dynamicBlocks.add(key);
+        }
+        const path = PathPlanner.plan(start, goal, dynamicBlocks);
+        if (path) {
+          this._blockedTarget = null;
+          this._clearAllVisuals();
+          this.fullPath = path;
+          this._finalTargetDir = goal.dir;
+          for (const cell of this.fullPath) {
+            const isOwnWaitingStation = CONFIG.robots.waitingStations[this.index] &&
+                                       cell.col === CONFIG.robots.waitingStations[this.index].col &&
+                                       cell.row === CONFIG.robots.waitingStations[this.index].row;
+            if (!isOwnWaitingStation) {
+              this._blockCell(cell.col, cell.row);
+            }
+          }
+          this.currentSegment = 0;
+          this.setState('moving');
+          this._drawRoute(path, false);
+          this._startSegment();
+          return true;
+        }
+        return false;
+      }
+
+      _blockCell(col, row) {
+        blockCell(col, row, `robot_${this.id}`);
+      }
+
+      _unblockCell(col, row) {
+        unblockCell(col, row, `robot_${this.id}`);
+      }
+
+      startTask(task) {
+        const station = CONFIG.robots.waitingStations[this.index];
+        const isOnOwnStation = station && this.col === station.col && this.row === station.row;
+        const isReturningToStation = this.currentTask?.step === 'backToStation';
+        const isFreeToTakeTask = (this.state === 'idle' && isOnOwnStation) || isReturningToStation;
+        if (!isFreeToTakeTask) {
+          return false;
+        }
+        const targetCell = task.step === 'toPickup'
+          ? CONFIG.conveyor.pickupCell
+          : CONFIG.zones.unloadCells[task.targetIndex];
+        const targetDesc = `[${targetCell.col},${targetCell.row}] (зона ${task.targetIndex + 1})`;
+        this.currentTask = task;
+        const key = (() => {
+          if (task.targetIndex === 0) return '1';
+          if (task.targetIndex === 1) return '2';
+          if (task.targetIndex === 2) return '3';
+          if (task.targetIndex === 3) return '4';
+          return '?';
+        })();
+        if (isReturningToStation) {
+          for (let i = this.currentSegment; i < this.fullPath.length; i++) {
+            const cell = this.fullPath[i];
+            if (!(cell.col === this.col && cell.row === this.row)) {
+              this._unblockCell(cell.col, cell.row);
+            }
+          }
+          this._clearAllVisuals();
+          this.fullPath = [];
+          this.currentSegment = 0;
+          this.pendingTarget = null;
+          this._onArrivalSuccess = null;
+          this._waitingForPickupTarget = null;
+          this._waitingInFallback = false;
+          this._waitingForPrimary = null;
+          this._isExpectingPickupCallback = false;
+          this._isExpectingUnloadCallback = false;
+          this._unloadCallback = null;
+        }
+        this._proceedToNextStep();
+        return true;
+      }
+
+      _proceedToNextStep() {
+        if (!this.currentTask) {
+          return;
+        }
+        if (this.state !== 'idle') {
+          setTimeout(() => this._proceedToNextStep(), 50);
+          return;
+        }
+        const step = this.currentTask.step;
+        if (step === 'toPickup') {
+          this._isExpectingPickupCallback = true;
+          this._goToPickupWithStaging();
+        } else if (step === 'toUnload') {
+          this._isExpectingUnloadCallback = true;
+          const idx = this.currentTask.targetIndex;
+          this._goToWithFallbackAndHold(
+            CONFIG.zones.unloadCells[idx],
+            CONFIG.zones.reservedUnloadCells[idx * 2],
+            () => {
+              if (this.carriedBox) {
+                this._unloadBoxToDropZone(idx);
+              }
+              this.currentTask.step = 'backToStation';
+              this._proceedToNextStep();
+            }
+          );
+        } else if (step === 'backToStation') {
+          this._isExpectingPickupCallback = false;
+          this._isExpectingUnloadCallback = false;
+          const station = CONFIG.robots.waitingStations[this.index];
+          if (this.col === station.col && this.row === station.row) {
+            this.currentTask = null;
+            this.carriedBox = null;
+            this.setState('idle');
+          } else {
+            this.moveToCell(station);
+            this._onArrivalSuccess = () => {
+              this._isExpectingPickupCallback = false;
+              this._isExpectingUnloadCallback = false;
+              this.currentTask = null;
+              this.carriedBox = null;
+              this.setState('idle');
+            };
+          }
+        }
+      }
+
+      _unloadBoxToDropZone(dropZoneIndex) {
+        if (!this.carriedBox) return;
+        const dropZoneConfig = CONFIG.dropZones.zones[dropZoneIndex];
+        const dropZonePos = gridToWorld(dropZoneConfig.col, dropZoneConfig.row);
+        const boxY = floorY + CONFIG.dropZones.dimensions.height + this.carriedBox.userData.height / 2;
+        const boxNumber = this.carriedBox.userData.number;
+        const expectedNumber = dropZoneIndex + 1;
+        this.group.remove(this.carriedBox);
+        this.carriedBox.position.set(dropZonePos.x, boxY, dropZonePos.z);
+        scene.add(this.carriedBox);
+        if (boxNumber === expectedNumber) {
+          successfulDeliveries++;
+          roundDelivered++;
+        } else {
+          roundErrors++;
+        }
+        updateDeliveryCounter();
+        const boxState = {
+          id: this.carriedBox.userData.id || `box_${Date.now()}`,
+          group: this.carriedBox,
+          x: dropZonePos.x,
+          z: dropZonePos.z,
+          y: boxY,
+          state: boxNumber === expectedNumber ? 'on_drop_zone' : 'to_error_zone',
+          progress: 0,
+          dropZoneIndex: dropZoneIndex,
+          hasBlockedCell: false,
+          attachedToRobot: false,
+          dir: dropZoneConfig.dir,
+          speed: dropZoneConfig.speed,
+          width: this.carriedBox.userData.width,
+          height: this.carriedBox.userData.height,
+          depth: this.carriedBox.userData.depth,
+          boxNumber: boxNumber,
+          targetErrorCell: CONFIG.zones.errorCells[dropZoneIndex]
+        };
+        activeBoxes.push(boxState);
+        this.carriedBox = null;
+      }
+
+      _goToPickupWithStaging() {
+        const target = CONFIG.conveyor.pickupCell;
+        const logical = CONFIG.conveyor.logicalPickupCell;
+        const fallback = CONFIG.conveyor.reservedPickupCells[0];
+        const tryInitialMove = () => {
+          const dynamicBlocks = new Set(staticBlockedCells);
+          for (const key of blockedCellsRuntime.keys()) {
+            dynamicBlocks.add(key);
+          }
+          if (this.col === target.col && this.row === target.row) {
+            this._onPrimaryReachedPickup();
+            return;
+          }
+          if (!dynamicBlocks.has(`${logical.col},${logical.row}`)) {
+            this.moveToCell(logical);
+            this._onArrivalSuccess = () => {
+              this._waitingForPickupTarget = target;
+              this._checkPickupTargetAvailability();
+            };
+          } else if (!dynamicBlocks.has(`${fallback.col},${fallback.row}`)) {
+            this.moveToCell(fallback);
+            this._onArrivalSuccess = () => {
+              this._waitingForPickupTarget = target;
+              this._waitingInFallback = true;
+              this._checkPickupAndLogicalAvailability();
+            };
+          } else {
+            setTimeout(tryInitialMove, 300);
+          }
+        };
+        tryInitialMove();
+      }
+
+      _checkPickupTargetAvailability() {
+        if (!this._waitingForPickupTarget) return;
+        const target = this._waitingForPickupTarget;
+        const dynamicBlocks = new Set(staticBlockedCells);
+        for (const key of blockedCellsRuntime.keys()) {
+          dynamicBlocks.add(key);
+        }
+        if (!dynamicBlocks.has(`${target.col},${target.row}`)) {
+          this._waitingForPickupTarget = null;
+          this.moveToCell(target);
+          this._onArrivalSuccess = () => {
+            this._onPrimaryReachedPickup();
+          };
+        } else {
+          setTimeout(() => this._checkPickupTargetAvailability(), 300);
+        }
+      }
+
+      _checkPickupAndLogicalAvailability() {
+        if (!this._waitingInFallback) return;
+        const target = CONFIG.conveyor.pickupCell;
+        const dynamicBlocks = new Set(staticBlockedCells);
+        for (const key of blockedCellsRuntime.keys()) {
+          dynamicBlocks.add(key);
+        }
+        if (!dynamicBlocks.has(`${target.col},${target.row}`)) {
+          this._waitingInFallback = false;
+          this.moveToCell(target);
+          this._onArrivalSuccess = () => {
+            this._onPrimaryReachedPickup();
+          };
+        } else {
+          setTimeout(() => this._checkPickupAndLogicalAvailability(), 300);
+        }
+      }
+
+      _onPrimaryReachedPickup() {
+        const pickupKey = `${CONFIG.conveyor.pickupCell.col},${CONFIG.conveyor.pickupCell.row}`;
+        if (!blockedCellsRuntime.has(pickupKey)) {
+          this._blockCell(CONFIG.conveyor.pickupCell.col, CONFIG.conveyor.pickupCell.row);
+        }
+      }
+
+      _goToWithFallbackAndHold(primary, fallback, onPrimaryReached) {
+        const tryInitialMove = () => {
+          const dynamicBlocks = new Set(staticBlockedCells);
+          for (const key of blockedCellsRuntime.keys()) {
+            dynamicBlocks.add(key);
+          }
+          if (this.col === primary.col && this.row === primary.row) {
+            onPrimaryReached();
+            return;
+          }
+          if (!dynamicBlocks.has(`${primary.col},${primary.row}`)) {
+            this.moveToCell(primary);
+            this._unloadCallback = onPrimaryReached;
+          } else if (fallback && !dynamicBlocks.has(`${fallback.col},${fallback.row}`)) {
+            this.moveToCell(fallback);
+            this._onArrivalSuccess = () => {
+              this._waitingForPrimary = { primary, onPrimaryReached };
+              this._checkPrimaryAvailability();
+            };
+          } else {
+            setTimeout(tryInitialMove, 300);
+          }
+        };
+        tryInitialMove();
+      }
+
+      _checkPrimaryAvailability() {
+        if (!this._waitingForPrimary) return;
+        const { primary, onPrimaryReached } = this._waitingForPrimary;
+        const dynamicBlocks = new Set(staticBlockedCells);
+        for (const key of blockedCellsRuntime.keys()) {
+          dynamicBlocks.add(key);
+        }
+        if (!dynamicBlocks.has(`${primary.col},${primary.row}`)) {
+          this._waitingForPrimary = null;
+          this.moveToCell(primary);
+          this._unloadCallback = onPrimaryReached;
+        } else {
+          setTimeout(() => this._checkPrimaryAvailability(), 300);
+        }
+      }
+
+      moveToCell(targetCell) {
+        if (this.col === targetCell.col && this.row === targetCell.row) {
+          if (this.dir === targetCell.dir) {
+            this.setState('idle');
+          } else {
+            this._finalTargetDir = targetCell.dir;
+            this.setState('rotatingInPlace');
+            this._turnStartTime = performance.now();
+            this._turnFromDir = this.dir;
+            this._turnToDir = targetCell.dir;
+          }
+          return;
+        }
+        if (CONVEYOR_CELLS.has(`${targetCell.col},${targetCell.row}`) &&
+            !(`${targetCell.col},${targetCell.row}` === PICKUP_CELL_KEY)) {
+          return;
+        }
+        const isTargetPickup = `${targetCell.col},${targetCell.row}` === PICKUP_CELL_KEY;
+        if (isTargetPickup && !(this.col === targetCell.col && this.row === targetCell.row)) {
+          const dynamicBlocks = new Set(staticBlockedCells);
+          for (const key of blockedCellsRuntime.keys()) {
+            dynamicBlocks.add(key);
+          }
+          const directPath = PathPlanner.plan(
+            { col: this.col, row: this.row, dir: this.dir },
+            targetCell,
+            dynamicBlocks
+          );
+          if (!directPath) {
+            return;
+          }
+        }
+        if (this.state === 'idle' || this.state === 'readyToGame') {
+          this._startMovingTo(targetCell);
+        } else if (this.state === 'moving') {
+          this.pendingTarget = { col: targetCell.col, row: targetCell.row, dir: targetCell.dir };
+          this._clearRoute();
+          if (CONFIG.routeVisualization.enabled) {
+            const pos = gridToWorld(targetCell.col, targetCell.row);
+            const indicatorGeo = new THREE.BoxGeometry(cellWidth * 0.95, 0.02, cellDepth * 0.95);
+            const indicatorMat = new THREE.MeshBasicMaterial({
+              color: CONFIG.routeVisualization.color,
+              transparent: true,
+              opacity: 0.4
+            });
+            if (this.targetCellIndicator) scene.remove(this.targetCellIndicator);
+            this.targetCellIndicator = new THREE.Mesh(indicatorGeo, indicatorMat);
+            this.targetCellIndicator.position.set(pos.x, floorY + 0.01, pos.z);
+            scene.add(this.targetCellIndicator);
+          }
+        }
+      }
+
+      _startMovingTo(targetCell) {
+        if (this.col === targetCell.col && this.row === targetCell.row) {
+          if (this.dir === targetCell.dir) {
+            this.setState('idle');
+            return;
+          } else {
+            this._finalTargetDir = targetCell.dir;
+            this.setState('rotatingInPlace');
+            this._turnStartTime = performance.now();
+            this._turnFromDir = this.dir;
+            this._turnToDir = targetCell.dir;
+            return;
+          }
+        }
+        this.pendingTarget = null;
+        const start = { col: this.col, row: this.row, dir: this.dir };
+        const goal = { col: targetCell.col, row: targetCell.row };
+        const dynamicBlocks = new Set(staticBlockedCells);
+        for (const key of blockedCellsRuntime.keys()) {
+          dynamicBlocks.add(key);
+        }
+        CONFIG.robots.waitingStations.forEach(ws => {
+          const key = `${ws.col},${ws.row}`;
+          if (!(ws.col === goal.col && ws.row === goal.row)) {
+            dynamicBlocks.add(key);
+          }
+        });
+        const path = PathPlanner.plan(start, goal, dynamicBlocks);
+        if (!path) {
+          const gridPath = gridAlignedPath({ col: this.col, row: this.row }, targetCell);
+          this._drawRoute(gridPath, true);
+          const obstacle = findFirstObstacleOnGridPath({ col: this.col, row: this.row }, targetCell, dynamicBlocks);
+          if (obstacle) {
+            this._highlightObstacle(obstacle);
+            const obstacleKey = `${obstacle.col},${obstacle.row}`;
+            const isStatic = staticBlockedCells.has(obstacleKey);
+            const isDynamic = blockedCellsRuntime.has(obstacleKey);
+          } else {
+          }
+          this._blockedTarget = { col: targetCell.col, row: targetCell.row, dir: targetCell.dir };
+          this.setState('blockedWaiting');
+          return;
+        }
+        this.fullPath = path;
+        this._finalTargetDir = targetCell.dir;
+        for (const cell of this.fullPath) {
+          const isOwnWaitingStation = CONFIG.robots.waitingStations[this.index] &&
+                                     cell.col === CONFIG.robots.waitingStations[this.index].col &&
+                                     cell.row === CONFIG.robots.waitingStations[this.index].row;
+          if (!isOwnWaitingStation) {
+            this._blockCell(cell.col, cell.row);
+          }
+        }
+        this.currentSegment = 0;
+        this.setState('moving');
+        this._clearAllVisuals();
+        this._drawRoute(path, false);
+        this._startSegment();
+      }
+
+      _startSegment() {
+        if (this.currentSegment >= this.fullPath.length) return;
+        const currentCell = this.fullPath[this.currentSegment];
+        const fromWorld = gridToWorld(this.col, this.row);
+        const toWorld = gridToWorld(currentCell.col, currentCell.row);
+        this._fromWorld = fromWorld;
+        this._toWorld = toWorld;
+        const dCol = currentCell.col - this.col;
+        const dRow = currentCell.row - this.row;
+        let targetDir;
+        if (dCol === 1) targetDir = 1;
+        else if (dCol === -1) targetDir = 3;
+        else if (dRow === 1) targetDir = 2;
+        else if (dRow === -1) targetDir = 0;
+        else targetDir = this.dir;
+        this._isTurning = targetDir !== this.dir;
+        this._startDir = this.dir;
+        this._targetDir = targetDir;
+        this.startTime = performance.now();
+        this.totalDuration = this._isTurning
+          ? CONFIG.robots.rotateDuration + CONFIG.robots.moveDuration
+          : CONFIG.robots.moveDuration;
+      }
+
+      attachBox(boxGroup) {
+        this.carriedBox = boxGroup;
+        this.group.add(boxGroup);
+        const boxY = CONFIG.robots.C30.height / 2 + boxGroup.userData.height / 2;
+        boxGroup.position.set(0, boxY, 0);
+        boxGroup.userData.id = `box_${Date.now()}`;
+        const pickupCell = CONFIG.conveyor.pickupCell;
+      }
+
+      update(deltaTime) {
+        if (this.state === 'rotatingInPlace') {
+          const elapsed = (performance.now() - this._turnStartTime) / 1000;
+          const progress = Math.min(elapsed / CONFIG.robots.rotateDuration, 1);
+          const startAngle = -(Math.PI / 2) * this._turnFromDir;
+          const endAngle = -(Math.PI / 2) * this._turnToDir;
+          let delta = endAngle - startAngle;
+          while (delta > Math.PI) delta -= 2 * Math.PI;
+          while (delta < -Math.PI) delta += 2 * Math.PI;
+          const correctedEnd = startAngle + delta;
+          this.group.rotation.y = THREE.MathUtils.lerp(startAngle, correctedEnd, progress);
+          if (progress >= 1) {
+            this.dir = this._turnToDir;
+            this.setState('idle');
+            if (this._unloadCallback) {
+              const cb = this._unloadCallback;
+              this._unloadCallback = null;
+              cb();
+            } else if (
+              this._isExpectingPickupCallback &&
+              this.col === CONFIG.conveyor.pickupCell.col &&
+              this.row === CONFIG.conveyor.pickupCell.row
+            ) {
+              const pickupKey = `${CONFIG.conveyor.pickupCell.col},${CONFIG.conveyor.pickupCell.row}`;
+              if (!blockedCellsRuntime.has(pickupKey)) {
+                this._blockCell(CONFIG.conveyor.pickupCell.col, CONFIG.conveyor.pickupCell.row);
+              }
+              this._isExpectingPickupCallback = false;
+            } else if (this._onArrivalSuccess) {
+              this._onArrivalSuccess();
+              this._onArrivalSuccess = null;
+            }
+          }
+          return;
+        }
+        if (this.state !== 'moving') return;
+        if (!this._fromWorld || !this._toWorld) {
+          this.setState('idle');
+          this._clearAllVisuals();
+          this.fullPath = [];
+          this.currentSegment = 0;
+          return;
+        }
+        if (this.currentSegment >= this.fullPath.length) {
+          this.setState('idle');
+          this._clearAllVisuals();
+          this.fullPath = [];
+          this.currentSegment = 0;
+          return;
+        }
+        const elapsed = (performance.now() - this.startTime) / 1000;
+        const progress = Math.min(elapsed / this.totalDuration, 1);
+        const from = this._fromWorld;
+        const to = this._toWorld;
+        if (this._isTurning) {
+          const turnTime = CONFIG.robots.rotateDuration;
+          const moveTime = CONFIG.robots.moveDuration;
+          const turnProgress = Math.min(elapsed / turnTime, 1);
+          const moveProgress = Math.max(0, (elapsed - turnTime) / moveTime);
+          const startAngle = -(Math.PI / 2) * this._startDir;
+          const endAngle = -(Math.PI / 2) * this._targetDir;
+          let delta = endAngle - startAngle;
+          while (delta > Math.PI) delta -= 2 * Math.PI;
+          while (delta < -Math.PI) delta += 2 * Math.PI;
+          const correctedEnd = startAngle + delta;
+          this.group.rotation.y = THREE.MathUtils.lerp(startAngle, correctedEnd, turnProgress);
+          if (elapsed >= turnTime) {
+            this.group.position.lerpVectors(
+              new THREE.Vector3(from.x, from.y, from.z),
+              new THREE.Vector3(to.x, to.y, to.z),
+              moveProgress
+            );
+          } else {
+            this.group.position.set(from.x, from.y, from.z);
+          }
+        } else {
+          this.group.rotation.y = -(Math.PI / 2) * this._targetDir;
+          this.group.position.lerpVectors(
+            new THREE.Vector3(from.x, from.y, from.z),
+            new THREE.Vector3(to.x, to.y, to.z),
+            progress
+          );
+        }
+        if (progress >= 1) {
+          this.dir = this._targetDir;
+          const prevCell = { col: this.col, row: this.row };
+          const currentCell = this.fullPath[this.currentSegment];
+          this.col = currentCell.col;
+          this.row = currentCell.row;
+          const isWaitingStation = CONFIG.robots.waitingStations.some(ws =>
+            ws.col === this.col && ws.row === this.row
+          );
+          if (isWaitingStation) {
+            this.updatePosition();
+          }
+          const isPrevOwnStation = CONFIG.robots.waitingStations[this.index] &&
+                                  prevCell.col === CONFIG.robots.waitingStations[this.index].col &&
+                                  prevCell.row === CONFIG.robots.waitingStations[this.index].row;
+          if (!isPrevOwnStation) {
+            this._unblockCell(prevCell.col, prevCell.row);
+          }
+          this.currentSegment++;
+          if (this.pendingTarget) {
+            for (let i = this.currentSegment - 1; i < this.fullPath.length; i++) {
+              const cell = this.fullPath[i];
+              if (cell.col !== this.col || cell.row !== this.row) {
+                this._unblockCell(cell.col, cell.row);
+              }
+            }
+            this.fullPath = [];
+            this.currentSegment = 0;
+            this._clearAllVisuals();
+            const pt = this.pendingTarget;
+            this.pendingTarget = null;
+            this._startMovingTo(pt);
+          } else {
+            if (this.currentSegment < this.fullPath.length) {
+              const remainingPoints = this.fullPath.slice(this.currentSegment);
+              this._drawRoute(remainingPoints, false);
+              this._clearBlockingCell();
+              this._startSegment();
+            } else {
+              this._clearAllVisuals();
+              if (this._finalTargetDir !== undefined && this.dir !== this._finalTargetDir) {
+                this.setState('rotatingInPlace');
+                this._turnStartTime = performance.now();
+                this._turnFromDir = this.dir;
+                this._turnToDir = this._finalTargetDir;
+                this._finalTargetDir = undefined;
+              } else {
+                this.setState('idle');
+                if (this._unloadCallback) {
+                  const cb = this._unloadCallback;
+                  this._unloadCallback = null;
+                  cb();
+                } else if (
+                  this._isExpectingPickupCallback &&
+                  this.col === CONFIG.conveyor.pickupCell.col &&
+                  this.row === CONFIG.conveyor.pickupCell.row
+                ) {
+                  const pickupKey = `${CONFIG.conveyor.pickupCell.col},${CONFIG.conveyor.pickupCell.row}`;
+                  if (!blockedCellsRuntime.has(pickupKey)) {
+                    this._blockCell(CONFIG.conveyor.pickupCell.col, CONFIG.conveyor.pickupCell.row);
+                  }
+                  this._isExpectingPickupCallback = false;
+                } else if (this._onArrivalSuccess) {
+                  this._onArrivalSuccess();
+                  this._onArrivalSuccess = null;
+                }
+                if (this._waitingForPrimary) {
+                  this._checkPrimaryAvailability();
+                }
+                if (this._waitingForPickupTarget) {
+                  if (this._waitingInFallback) {
+                    this._checkPickupAndLogicalAvailability();
+                  } else {
+                    this._checkPickupTargetAvailability();
+                  }
+                }
+                setTimeout(checkRoundEnd, 50);
+              }
+            }
+          }
+        }
+      }
+
+      updateBlinking(time) {
+        if (!this.isSelected) return;
+        const blink = Math.sin(time * 0.001 * Math.PI * 3) > 0;
+        if (this.frontMaterial) {
+          this.frontMaterial.color.set(blink ? CONFIG.manualControl.selectColor : this.defaultFrontColor);
+        }
+      }
+    }
+
+    function onAnyCellUnlocked(col, row) {
+      robots.forEach(robot => {
+        if (robot.state === 'blockedWaiting') {
+          robot.tryReplan();
+        }
+      });
+    }
+
+    onCellUnblockedListeners.push(onAnyCellUnlocked);
+
+    const container = document.getElementById('game-container');
+    const canvas = document.getElementById('game-canvas');
+    const roundOverlay = document.getElementById('round-overlay');
+    canvas.width = CONFIG.canvas.width;
+    canvas.height = CONFIG.canvas.height;
+
+    function createButton(side, config) {
+      const btn = document.createElement('button');
+      btn.className = 'control-button';
+      btn.textContent = config.label;
+      btn.style.width = config.width + 'px';
+      btn.style.height = config.height + 'px';
+      if (side === 'left') {
+        btn.style.left = '10px';
+        btn.style.top = config.offsetFromTop + 'px';
+      } else {
+        btn.style.right = '10px';
+        btn.style.top = config.offsetFromTop + 'px';
+      }
+      btn.addEventListener('click', () => {
+        const keyMap = {
+          'L1': '1',
+          'L2': '2',
+          'R3': '3',
+          'R4': '4'
+        };
+        const key = keyMap[config.label];
+        if (key && roundStarted && keyboardControlEnabled) {
+          const event = new KeyboardEvent('keydown', { key });
+          window.dispatchEvent(event);
+        }
+      });
+      container.appendChild(btn);
+      if (config.label === 'L2') {
+        deliveryCounter = document.createElement('div');
+        deliveryCounter.id = 'delivery-counter';
+        deliveryCounter.style.position = 'absolute';
+        deliveryCounter.style.left = '10px';
+        deliveryCounter.style.top = (config.offsetFromTop + config.height + 10) + 'px';
+        deliveryCounter.style.width = '60px';
+        deliveryCounter.style.height = '20px';
+        deliveryCounter.style.textAlign = 'center';
+        deliveryCounter.style.fontFamily = 'monospace';
+        deliveryCounter.style.fontSize = '16px';
+        deliveryCounter.style.color = '#00ff00';
+        deliveryCounter.style.fontWeight = 'bold';
+        deliveryCounter.textContent = '00';
+        container.appendChild(deliveryCounter);
+      }
+    }
+
+    CONFIG.ui.buttons.left.forEach(cfg => createButton('left', cfg));
+    CONFIG.ui.buttons.right.forEach(cfg => createButton('right', cfg));
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000); // Исправлено на черный фон
+
+    const camera = new THREE.PerspectiveCamera(
+      CONFIG.camera.fov,
+      CONFIG.canvas.width / CONFIG.canvas.height,
+      0.1,
+      1000
+    );
+    camera.position.set(
+      CONFIG.camera.position.x,
+      CONFIG.camera.position.y,
+      CONFIG.camera.position.z
+    );
+    camera.lookAt(
+      CONFIG.camera.lookAt.x,
+      CONFIG.camera.lookAt.y,
+      CONFIG.camera.lookAt.z
+    );
+
+    const renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+    renderer.setSize(CONFIG.canvas.width, CONFIG.canvas.height);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(CONFIG.warehouse.width, CONFIG.warehouse.depth),
+      new THREE.MeshBasicMaterial({ color: 0xdddddd })
+    );
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = floorY;
+    scene.add(floor);
+
+    const ceiling = new THREE.Mesh(
+      new THREE.PlaneGeometry(CONFIG.warehouse.width, CONFIG.warehouse.depth),
+      new THREE.MeshBasicMaterial({ color: 0x88ccff })
+    );
+    ceiling.rotation.x = Math.PI / 2;
+    ceiling.position.y = CONFIG.warehouse.height / 2;
+    scene.add(ceiling);
+
+    const backWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(CONFIG.warehouse.width, CONFIG.warehouse.height),
+      new THREE.MeshBasicMaterial({ color: 0x553333, side: THREE.BackSide })
+    );
+    backWall.position.set(0, 0, -halfDepth);
+    backWall.rotation.y = Math.PI;
+    scene.add(backWall);
+
+    const leftWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(CONFIG.warehouse.depth, CONFIG.warehouse.height),
+      new THREE.MeshBasicMaterial({ color: 0x335533, side: THREE.BackSide })
+    );
+    leftWall.position.set(-halfWidth, 0, 0);
+    leftWall.rotation.y = -Math.PI / 2;
+    scene.add(leftWall);
+
+    const rightWall = new THREE.Mesh(
+      new THREE.PlaneGeometry(CONFIG.warehouse.depth, CONFIG.warehouse.height),
+      new THREE.MeshBasicMaterial({ color: 0x333355, side: THREE.BackSide })
+    );
+    rightWall.position.set(halfWidth, 0, 0);
+    rightWall.rotation.y = Math.PI / 2;
+    scene.add(rightWall);
+
+    const gridLines = new THREE.Group();
+    const gridMaterial = new THREE.LineBasicMaterial({ color: 0x666666 });
+    for (let i = 0; i <= CONFIG.grid.rows; i++) {
+      const z = -halfDepth + (i * CONFIG.warehouse.depth) / CONFIG.grid.rows;
+      gridLines.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(-halfWidth, floorY, z),
+        new THREE.Vector3(halfWidth, floorY, z)
+      ]), gridMaterial));
+    }
+    for (let i = 0; i <= CONFIG.grid.cols; i++) {
+      const x = -halfWidth + (i * CONFIG.warehouse.width) / CONFIG.grid.cols;
+      gridLines.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(x, floorY, -halfDepth),
+        new THREE.Vector3(x, floorY, halfDepth)
+      ]), gridMaterial));
+    }
+    scene.add(gridLines);
+
+    function createConveyorBeltTexture() {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 64;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#aaaaaa';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#888888';
+      for (let x = 0; x < canvas.width; x += 32) {
+        ctx.fillRect(x, 0, 16, 64);
+      }
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.wrapS = THREE.RepeatWrapping;
+      texture.wrapT = THREE.RepeatWrapping;
+      texture.repeat.set(4, 1);
+      return texture;
+    }
+
+    const dropZonesGroup = new THREE.Group();
+    const dzDim = CONFIG.dropZones.dimensions;
+    const beltTexture = createConveyorBeltTexture();
+    CONFIG.dropZones.zones.forEach((zone, idx) => {
+      const x = -halfWidth + (zone.col + 0.5) * cellWidth;
+      const z = -halfDepth + (zone.row + 0.5) * cellDepth;
+      const y = -CONFIG.warehouse.height / 2 + dzDim.height / 2;
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(dzDim.width, dzDim.height, dzDim.depth),
+        new THREE.MeshBasicMaterial({ color: zone.color })
+      );
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(dzDim.width, dzDim.height, dzDim.depth)),
+        new THREE.LineBasicMaterial({ color: 0x000000 })
+      );
+      const dropZone = new THREE.Group();
+      dropZone.add(body);
+      dropZone.add(edges);
+      dropZone.position.set(x, y, z);
+      let beltWidth, beltDepth;
+      let rotationY = 0;
+      if (zone.dir === 1 || zone.dir === 3) {
+        beltWidth = dzDim.width;
+        beltDepth = 0.1;
+        rotationY = 0;
+      } else {
+        beltWidth = 0.1;
+        beltDepth = dzDim.depth;
+        rotationY = Math.PI / 2;
+      }
+      const beltGeo = new THREE.PlaneGeometry(beltWidth, beltDepth);
+      const beltMat = new THREE.MeshBasicMaterial({
+        map: beltTexture.clone(),
+        side: THREE.DoubleSide
+      });
+      const belt = new THREE.Mesh(beltGeo, beltMat);
+      belt.rotation.x = -Math.PI / 2;
+      belt.rotation.y = rotationY;
+      belt.position.y = dzDim.height / 2 - 0.05;
+      belt.userData = { speed: zone.speed, dir: zone.dir };
+      dropZone.add(belt);
+      dropZonesGroup.add(dropZone);
+    });
+    scene.add(dropZonesGroup);
+
+    const convDim = CONFIG.conveyor.dimensions;
+    const convY = -CONFIG.warehouse.height / 2 + convDim.height / 2;
+    const convZ = -halfDepth + (CONFIG.conveyor.row + 0.5) * cellDepth;
+    const convX = -halfWidth + (CONFIG.conveyor.startCol + CONFIG.conveyor.length / 2) * cellWidth;
+    const convBody = new THREE.Mesh(
+      new THREE.BoxGeometry(conveyorTotalWidth, convDim.height, convDim.depth),
+      new THREE.MeshBasicMaterial({ color: CONFIG.conveyor.color })
+    );
+    const convEdges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(conveyorTotalWidth, convDim.height, convDim.depth)),
+      new THREE.LineBasicMaterial({ color: 0x000000 })
+    );
+    const conveyorGroup = new THREE.Group();
+    conveyorGroup.add(convBody);
+    conveyorGroup.add(convEdges);
+    conveyorGroup.position.set(convX, convY, convZ);
+    scene.add(conveyorGroup);
+
+    const robots = [];
+    const baseConfig = CONFIG.robots.C30;
+    const count = Math.min(CONFIG.robots.robotCount, CONFIG.robots.initialPositions.length);
+    for (let i = 0; i < count; i++) {
+      const pos = CONFIG.robots.initialPositions[i];
+      const robot = new Robot(`robot_${i}`, baseConfig, pos, i);
+      scene.add(robot.group);
+      robots.push(robot);
+    }
+
+    applyTexturesToSurfaces().then(() => {
+    });
+
+    function showOverlay(textLines, durationMs, callback, fontKey = 'overlay') {
+      const fontConfig = CONFIG.fonts[fontKey];
+      roundOverlay.innerHTML = textLines.map(line =>
+        `<div style="font-family: ${fontConfig.family}; font-size: ${fontConfig.size}px; font-weight: ${fontConfig.weight}; color: red;">${line}</div>`
+      ).join('');
+      roundOverlay.style.opacity = '1';
+      setTimeout(() => {
+        roundOverlay.style.opacity = '0';
+        setTimeout(callback, 300);
+      }, durationMs);
+    }
+
+    function startRound() {
+      resetRoundState();
+      roundDelivered = 0;
+      roundErrors = 0;
+      successfulDeliveries = 0;
+      updateDeliveryCounter();
+      const roundNum = currentRoundIndex + 1;
+      const round = currentRound();
+      showOverlay([`${CONFIG.ui.roundTextPrefix}${roundNum}`], 3000, () => {
+        showOverlay([
+          `${CONFIG.ui.roundInfo.boxCountPrefix} ${round.boxCount}`,
+          `${CONFIG.ui.roundInfo.lineSpeedPrefix} ${round.lineSpeedText}`
+        ], 3000, () => {
+          startBoxSpawning();
+        }, 'roundInfo');
+      });
+    }
+
+    function showRoundStats() {
+      const roundNum = currentRoundIndex + 1;
+      const total = CONFIG.rounds[currentRoundIndex].boxCount;
+      const efficiency = total > 0 ? Math.round((roundDelivered / total) * 100) : 0;
+      const fontConfig = CONFIG.fonts.stats;
+      const lines = [
+        `${CONFIG.ui.stats.roundStatsHeader} ${roundNum}`,
+        `${CONFIG.ui.stats.deliveredLabel} ${roundDelivered}`,
+        `${CONFIG.ui.stats.efficiencyLabel} ${efficiency}%`
+      ];
+      roundOverlay.innerHTML = lines.map(line =>
+        `<div style="font-family: ${fontConfig.family}; font-size: ${fontConfig.size}px; font-weight: ${fontConfig.weight}; color: red;">${line}</div>`
+      ).join('');
+      roundOverlay.style.opacity = '1';
+      setTimeout(() => {
+        roundOverlay.style.opacity = '0';
+        setTimeout(() => {
+          currentRoundIndex++;
+          if (currentRoundIndex < CONFIG.rounds.length) {
+            totalDelivered += roundDelivered;
+            totalBoxes += total;
+            startRound();
+          } else {
+            totalDelivered += roundDelivered;
+            totalBoxes += total;
+            showOverlay([CONFIG.ui.gameOverText], 3000, () => {
+              showFinalStats();
+            });
+          }
+        }, 300);
+      }, 3000);
+    }
+
+    function showFinalStats() {
+      const overallEfficiency = totalBoxes > 0 ? Math.round((totalDelivered / totalBoxes) * 100) : 0;
+      let rankName = "Неизвестный";
+      for (const rank of CONFIG.rankings) {
+        if (overallEfficiency >= rank.min && overallEfficiency <= rank.max) {
+          rankName = rank.name;
+          break;
+        }
+      }
+      const fontConfig = CONFIG.fonts.finalStats;
+      const lines = [
+        CONFIG.ui.finalStats.title,
+        `${CONFIG.ui.finalStats.totalDeliveredLabel} ${totalDelivered}`,
+        `${CONFIG.ui.finalStats.rankLabel} ${rankName}`
+      ];
+      roundOverlay.innerHTML = lines.map(line =>
+        `<div style="font-family: ${fontConfig.family}; font-size: ${fontConfig.size}px; font-weight: ${fontConfig.weight}; color: red; margin: 10px 0;">${line}</div>`
+      ).join('');
+      roundOverlay.style.opacity = '1';
+    }
+
+    function startBoxSpawning() {
+      if (currentRoundIndex >= CONFIG.rounds.length) return;
+      roundActive = true;
+      roundStarted = true;
+      spawnedBoxCount = 0;
+      _boxesFinalized = false;
+      if (spawnedBoxCount < currentRound().boxCount) {
+        createBox();
+      }
+      if (currentRound().boxCount > 1) {
+        boxSpawnIntervalId = setInterval(() => {
+          if (spawnedBoxCount < currentRound().boxCount) {
+            createBox();
+          } else {
+            clearInterval(boxSpawnIntervalId);
+            boxSpawnIntervalId = null;
+          }
+        }, currentRound().spawnInterval);
+      }
+    }
+
+    function checkAllRobotsIdle() {
+      return robots.every(r => r.state === 'idle');
+    }
+
+    const CONVEYOR_SPEED = () => {
+      const round = currentRound();
+      if (!round) return 0;
+      return conveyorTotalWidth / round.moveDuration;
+    };
+
+    function createNumberTexture(number) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.font = 'bold 200px Arial';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#000000';
+      ctx.fillText(String(number), canvas.width / 2, canvas.height / 2);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.needsUpdate = true;
+      return texture;
+    }
+
+    function createBox() {
+      if (spawnedBoxCount >= currentRound().boxCount) return;
+      const variants = [
+        { id: 1, color: 0x8B4513 },
+        { id: 2, color: 0x228B22 },
+        { id: 3, color: 0x4682B4 },
+        { id: 4, color: 0xFF6347 }
+      ];
+      const randomVariant = variants[Math.floor(Math.random() * variants.length)];
+      const boxId = `box_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const boxWidth = cellWidth * 0.8;
+      const boxDepth = cellDepth * 0.8;
+      const boxHeight = convDim.height * 0.8;
+      const numberTexture = createNumberTexture(randomVariant.id);
+      const sideMaterial = new THREE.MeshBasicMaterial({ map: numberTexture });
+      const topBottomMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const materials = [
+        sideMaterial,
+        sideMaterial,
+        topBottomMaterial,
+        topBottomMaterial,
+        sideMaterial,
+        sideMaterial
+      ];
+      const boxBody = new THREE.Mesh(new THREE.BoxGeometry(boxWidth, boxHeight, boxDepth), materials);
+      const boxEdges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(boxWidth, boxHeight, boxDepth)), new THREE.LineBasicMaterial({ color: 0x000000 }));
+      const boxGroup = new THREE.Group();
+      boxGroup.add(boxBody);
+      boxGroup.add(boxEdges);
+      boxGroup.userData = {
+        width: boxWidth,
+        height: boxHeight,
+        depth: boxDepth,
+        number: randomVariant.id
+      };
+      scene.add(boxGroup);
+      const startX = CONVEYOR_END_X - boxWidth / 2;
+      const z = -halfDepth + (CONFIG.conveyor.row + 0.5) * cellDepth;
+      const startY = -CONFIG.warehouse.height / 2 + 8.0;
+      boxGroup.position.set(startX, startY, z);
+      const boxState = {
+        id: boxId,
+        group: boxGroup,
+        x: startX,
+        z,
+        state: 'falling_onto_conveyor',
+        progress: 0,
+        startY,
+        targetY: -CONFIG.warehouse.height / 2 + convDim.height + boxHeight / 2,
+        boxWidth,
+        boxHeight,
+        boxDepth,
+        hasBlockedCell: false,
+        attachedToRobot: false
+      };
+      activeBoxes.push(boxState);
+      spawnedBoxCount++;
+      logRemainingBoxes();
+      if (spawnedBoxCount === 1) {
+        keyboardControlEnabled = true;
+      }
+    }
+
+    function checkRoundEnd() {
+      if (!roundActive) return false;
+      const round = currentRound();
+      const allBoxesSpawned = spawnedBoxCount >= round.boxCount;
+      const hasActiveBoxes = activeBoxes.some(box =>
+        box.state === 'on_conveyor' || box.state === 'falling_onto_conveyor'
+      );
+      if (!hasActiveBoxes && roundActive) {
+        keyboardControlEnabled = false;
+      }
+      const remaining = round.boxCount - spawnedBoxCount + activeBoxes.length;
+      if (remaining <= 0 && !_boxesFinalized) {
+        _boxesFinalized = true;
+        const pickupKey = `${CONFIG.conveyor.pickupCell.col},${CONFIG.conveyor.pickupCell.row}`;
+        if (blockedCellsRuntime.has(pickupKey)) {
+          blockedCellsRuntime.delete(pickupKey);
+          notifyCellUnblocked(CONFIG.conveyor.pickupCell.col, CONFIG.conveyor.pickupCell.row);
+        }
+        robots.forEach((robot, i) => {
+          const station = CONFIG.robots.waitingStations[i];
+          if (!station) return;
+          const isOnOwnStation = robot.col === station.col && robot.row === station.row;
+          if (robot.carriedBox) {
+            const isInUnloadFlow = (
+              robot._isExpectingUnloadCallback ||
+              robot._waitingForPrimary ||
+              (robot.currentTask && robot.currentTask.step === 'toUnload')
+            );
+            if (isInUnloadFlow) {
+              return;
+            }
+            const boxNumber = robot.carriedBox.userData.number;
+            const targetIndex = boxNumber - 1;
+            robot.currentTask = { type: 'delivery', step: 'toUnload', targetIndex: targetIndex };
+            if (!robot._unloadCallback) {
+              robot._unloadCallback = () => {
+                robot.currentTask = { step: 'backToStation' };
+                robot._proceedToNextStep();
+              };
+            }
+            if (robot.state === 'idle') {
+              robot._proceedToNextStep();
+            }
+            return;
+          }
+          if (isOnOwnStation && robot.state === 'idle') {
+            robot.currentTask = null;
+            robot._isExpectingPickupCallback = false;
+            robot._isExpectingUnloadCallback = false;
+            robot._waitingForPickupTarget = null;
+            robot._waitingInFallback = false;
+            robot._waitingForPrimary = null;
+            robot._onArrivalSuccess = null;
+            robot._unloadCallback = null;
+            robot.pendingTarget = null;
+            robot._clearAllVisuals();
+          } else {
+            robot.setState('idle');
+            robot.currentTask = null;
+            robot._isExpectingPickupCallback = false;
+            robot._isExpectingUnloadCallback = false;
+            robot._waitingForPickupTarget = null;
+            robot._waitingInFallback = false;
+            robot._waitingForPrimary = null;
+            robot._onArrivalSuccess = null;
+            robot._unloadCallback = null;
+            robot.pendingTarget = null;
+            robot._clearAllVisuals();
+            robot.moveToCell(station);
+          }
+        });
+      }
+      const hasPendingUnloads = robots.some(robot => {
+        return robot.carriedBox && (
+          robot._isExpectingUnloadCallback ||
+          robot._waitingForPrimary ||
+          (robot.currentTask && robot.currentTask.step === 'toUnload')
+        );
+      });
+      const allRobotsOnStations = robots.every((r, i) => {
+        const station = CONFIG.robots.waitingStations[i];
+        return station && r.col === station.col && r.row === station.row && r.state === 'idle';
+      });
+      if (allBoxesSpawned && !hasActiveBoxes && allRobotsOnStations && !hasPendingUnloads) {
+        roundActive = false;
+        if (boxSpawnIntervalId) {
+          clearInterval(boxSpawnIntervalId);
+          boxSpawnIntervalId = null;
+        }
+        showRoundStats();
+        return true;
+      }
+      return false;
+    }
+
+    setTimeout(() => {
+      for (let i = 0; i < robots.length; i++) {
+        const station = CONFIG.robots.waitingStations[i];
+        if (station) {
+          robots[i].moveToCell(station);
+        }
+      }
+    }, 200);
+
+    function waitForAllRobotsIdle() {
+      const allInStations = robots.every((r, i) => {
+        const station = CONFIG.robots.waitingStations[i];
+        return station && r.col === station.col && r.row === station.row && r.state === 'idle';
+      });
+      if (allInStations) {
+        startRound();
+      } else {
+        setTimeout(waitForAllRobotsIdle, 100);
+      }
+    }
+
+    waitForAllRobotsIdle();
+
+    let selectedRobot = null;
+
+    function isPartOfRobotGroup(object, robotGroup) {
+      let current = object;
+      while (current) {
+        if (current === robotGroup) return true;
+        current = current.parent;
+      }
+      return false;
+    }
+
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+
+    function onMouseClick(event) {
+      if (!CONFIG.manualControl.enabled) return;
+      const rect = canvas.getBoundingClientRect();
+      mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera);
+      const allObjects = [floor];
+      robots.forEach(r => allObjects.push(r.group));
+      const intersects = raycaster.intersectObjects(allObjects, true);
+      let clickedRobot = null;
+      let clickedFloorPoint = null;
+      for (const hit of intersects) {
+        if (hit.object === floor) {
+          clickedFloorPoint = hit.point;
+        } else {
+          const robot = robots.find(r => isPartOfRobotGroup(hit.object, r.group));
+          if (robot) {
+            clickedRobot = robot;
+            break;
+          }
+        }
+      }
+      if (clickedRobot) {
+        if (selectedRobot) {
+          selectedRobot.deselect();
+        }
+        selectedRobot = clickedRobot;
+        selectedRobot.select();
+      } else if (clickedFloorPoint && selectedRobot) {
+        const gridPos = worldToGrid(clickedFloorPoint.x, clickedFloorPoint.z);
+        if (isValidCell(gridPos.col, gridPos.row)) {
+          selectedRobot.moveToCell({ col: gridPos.col, row: gridPos.row });
+        }
+      }
+    }
+
+    canvas.addEventListener('click', onMouseClick, false);
+
+    window.addEventListener('keydown', (event) => {
+      if (!roundStarted || !keyboardControlEnabled) return;
+      const key = event.key;
+      const targetIndex = (() => {
+        if (key === '1') return 0;
+        if (key === '2') return 1;
+        if (key === '3') return 2;
+        if (key === '4') return 3;
+        return -1;
+      })();
+      if (targetIndex === -1) return;
+      let assigned = false;
+      for (let robot of robots) {
+        if (robot.startTask({
+          type: 'delivery',
+          step: 'toPickup',
+          targetIndex: targetIndex
+        })) {
+          assigned = true;
+          break;
+        }
+      }
+    });
+
+    const pickupCell = CONFIG.conveyor.pickupCell;
+    const pickupWorld = gridToWorld(pickupCell.col, pickupCell.row);
+    const PICKUP_WORLD_X = pickupWorld.x;
+
+    let lastTime = 0;
+
+    function applyScaling() {
+      const container = document.getElementById('game-container');
+      const isMobile = window.innerWidth <= 768;
+      if (!isMobile) {
+        container.style.transform = 'translate(-50%, -50%)';
+        return;
+      }
+      const scaleX = window.innerWidth / 780;
+      const scaleY = window.innerHeight / 360;
+      const scale = Math.min(scaleX, scaleY);
+      container.style.transform = `translate(-50%, -50%) scale(${scale})`;
+    }
+
+    applyScaling();
+    window.addEventListener('resize', applyScaling);
+
+    const appVersionElement = document.getElementById('app-version');
+    if (appVersionElement) {
+      appVersionElement.textContent = `v${CONFIG.app.version}`;
+    }
+
+    function animate(time) {
+      requestAnimationFrame(animate);
+      const delta = (time - lastTime) / 1000;
+      lastTime = time;
+
+      robots.forEach(robot => {
+        robot.update(delta);
+        robot.updateBlinking(time);
+      });
+
+      checkRoundEnd();
+
+      dropZonesGroup.children.forEach(dropZone => {
+        const belt = dropZone.children.find(child => child.userData && child.userData.speed !== undefined);
+        if (!belt) return;
+        const { speed, dir } = belt.userData;
+        const offset = (time * 0.001 * speed) % 1;
+        if (dir === 1) {
+          belt.material.map.offset.x = -offset;
+        } else if (dir === 3) {
+          belt.material.map.offset.x = offset;
+        } else if (dir === 2) {
+          belt.material.map.offset.y = -offset;
+        } else if (dir === 0) {
+          belt.material.map.offset.y = offset;
+        }
+        belt.material.map.needsUpdate = true;
+      });
+
+      if (CONFIG.routeVisualization.enabled) {
+        const blink = Math.sin(time * 0.001 * Math.PI * 2) > 0;
+        const opacity = blink ? 1.0 : 0.3;
+        for (const robot of robots) {
+          if (robot.routeLine && robot.routeLine.userData.isBlinking) {
+            robot.routeLine.material.opacity = opacity;
+          }
+          if (robot.targetCellIndicator && robot.targetCellIndicator.userData.isBlinking) {
+            robot.targetCellIndicator.material.opacity = opacity * 0.4;
+          }
+        }
+      }
+
+      if (currentRoundIndex < CONFIG.rounds.length) {
+        const DROP_CELL_KEY = `${pickupCell.col},${pickupCell.row}`;
+        const currentSpeed = CONVEYOR_SPEED();
+        for (let i = activeBoxes.length - 1; i >= 0; i--) {
+          const box = activeBoxes[i];
+          if (box.state === 'falling_onto_conveyor') {
+            const fallDuration = 2.0;
+            box.progress += delta / fallDuration;
+            if (box.progress >= 1) {
+              box.group.position.y = box.targetY;
+              box.state = 'on_conveyor';
+            } else {
+              const y = box.startY + (box.targetY - box.startY) * box.progress;
+              box.group.position.y = y;
+            }
+          } else if (box.state === 'on_conveyor') {
+            box.x -= currentSpeed * delta;
+            box.group.position.x = box.x;
+            const atPickupBoundary = box.x - box.boxWidth / 2 <= PICKUP_WORLD_X + cellWidth / 2;
+            if (atPickupBoundary && !box.hasBlockedCell) {
+              const robotInCell = robots.find(r =>
+                r.col === pickupCell.col &&
+                r.row === pickupCell.row &&
+                !r.carriedBox
+              );
+              if (robotInCell) {
+                robotInCell.attachBox(box.group);
+                box.hasBlockedCell = true;
+                box.attachedToRobot = true;
+                robotInCell._isExpectingPickupCallback = false;
+                robotInCell._waitingForPickupTarget = null;
+                robotInCell._waitingInFallback = false;
+                robotInCell._onArrivalSuccess = null;
+                if (robotInCell.currentTask && robotInCell.currentTask.step === 'toPickup') {
+                  robotInCell.currentTask.step = 'toUnload';
+                  setTimeout(() => {
+                    robotInCell._proceedToNextStep();
+                  }, 10);
+                }
+                activeBoxes.splice(i, 1);
+                continue;
+              } else {
+                blockCell(pickupCell.col, pickupCell.row, 'box');
+                box.hasBlockedCell = true;
+              }
+            }
+            if (box.x <= PICKUP_WORLD_X) {
+              box.state = 'falling_off';
+              box.progress = 0;
+            }
+          } else if (box.state === 'falling_off') {
+            const fallOffDuration = 0.2;
+            box.progress += delta / fallOffDuration;
+            if (box.progress >= 1) {
+              if (box.hasBlockedCell && !box.attachedToRobot) {
+                unblockCell(pickupCell.col, pickupCell.row, 'box');
+              }
+              scene.remove(box.group);
+              activeBoxes.splice(i, 1);
+            } else {
+              const floorYBox = -CONFIG.warehouse.height / 2 + box.boxHeight / 2;
+              const startY = box.targetY;
+              const y = startY + (floorYBox - startY) * box.progress;
+              box.group.position.y = y;
+            }
+          } else if (box.state === 'on_drop_zone') {
+            const dz = CONFIG.dropZones.zones[box.dropZoneIndex];
+            const speed = box.speed;
+            const dir = box.dir;
+            const moveDist = speed * delta;
+            if (dir === 1) {
+              box.x -= moveDist;
+            } else if (dir === 3) {
+              box.x += moveDist;
+            }
+            box.group.position.x = box.x;
+            box.group.position.z = box.z;
+            box.group.position.y = box.y;
+            const beyondLeft = box.x + box.width / 2 < -halfWidth;
+            const beyondRight = box.x - box.width / 2 > halfWidth;
+            if ((dir === 1 && beyondLeft) || (dir === 3 && beyondRight)) {
+              scene.remove(box.group);
+              activeBoxes.splice(i, 1);
+            }
+          } else if (box.state === 'to_error_zone') {
+            const errorCell = box.targetErrorCell;
+            const errorPos = gridToWorld(errorCell.col, errorCell.row);
+            const targetX = errorPos.x;
+            const targetZ = errorPos.z;
+            const dx = targetX - box.x;
+            const dz = targetZ - box.z;
+            const dist = Math.sqrt(dx * dx + dz * dz);
+            const moveDist = box.speed * delta;
+            if (dist <= moveDist) {
+              box.x = targetX;
+              box.z = targetZ;
+              box.state = 'falling_to_error';
+              box.startY = box.y;
+              box.targetY = floorY + box.height / 2;
+              box.progress = 0;
+              blockCell(errorCell.col, errorCell.row, 'error_box');
+            } else {
+              const ratio = moveDist / dist;
+              box.x += dx * ratio;
+              box.z += dz * ratio;
+            }
+            box.group.position.set(box.x, box.y, box.z);
+          } else if (box.state === 'falling_to_error') {
+            const errorFallDuration = 0.2;
+            box.progress += delta / errorFallDuration;
+            if (box.progress >= 1) {
+              scene.remove(box.group);
+              activeBoxes.splice(i, 1);
+              const errCell = box.targetErrorCell;
+              unblockCell(errCell.col, errCell.row, 'error_box');
+            } else {
+              const y = box.startY + (box.targetY - box.startY) * box.progress;
+              box.group.position.y = y;
+            }
+          }
+        }
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    animate();
+  </script>
+</body>
+</html>
